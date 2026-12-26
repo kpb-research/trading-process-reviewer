@@ -1,0 +1,28 @@
+name: Synthetic execution reviewer
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  reviewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Approved source archive checksums and tests
+        run: |
+          sha256sum -c SHA256SUMS
+          python -I -B test_review.py
+      - name: Install browser test dependency
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Desktop and mobile reviewer, payoff separation and replay
+        run: python .github/browser_smoke.py
