@@ -1,0 +1,5 @@
+{
+  "Rill": {"label":"Rill","revision":1,"p7":1239,"p9":1255,"p10":1269,"p11":1275,"c1":310,"c2":323,"risk":43,"cap":5,"fee":2,"units":7},
+  "Slate": {"label":"Slate","revision":1,"p7":2408,"p9":2423,"p10":2432,"p11":2440,"c1":651,"c2":672,"risk":57,"cap":6,"fee":3,"units":4},
+  "Cinder": {"label":"Cinder","revision":1,"p7":824,"p9":843,"p10":853,"p11":865,"c1":425,"c2":429,"risk":25,"cap":11,"fee":1,"units":9}
+}
