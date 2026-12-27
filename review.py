@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from desk import Desk, TERMS, CHOICE, decode, fields, open_file, packed, require
 from p5lab.matching import Fault
 from pages import page
+from timeline import Timeline
 
 REJECT = (Fault, ValueError, OSError, KeyError, TypeError, AttributeError,
           IndexError, OverflowError, RecursionError)
@@ -19,9 +20,10 @@ REJECT = (Fault, ValueError, OSError, KeyError, TypeError, AttributeError,
 
 class Run:
     """Single active exercise. Only a successful transition rotates the form key."""
-    def __init__(self):
-        self.desk = Desk()
-        self.cases = list(self.desk.read("plan"))
+    def __init__(self, desk=None):
+        self.desk = Desk() if desk is None else desk
+        self.custom = isinstance(self.desk, Timeline)
+        self.cases = list(self.desk.plans())
         self.restart(self.cases[0])
 
     def restart(self, case):
@@ -56,6 +58,9 @@ class Run:
         elif cmd == "reveal" and self.step == 3:
             fields(form, ("key", "cmd"))
             self.result = self.desk.reveal(self.locked)
+        elif cmd == "entry" and self.custom and self.step == 3:
+            fields(form, ("key", "cmd"))
+            return packed(self.locked)
         elif cmd == "download" and self.step == 4:
             fields(form, ("key", "cmd"))
             return packed(self.result)
@@ -84,7 +89,8 @@ class Handler(BaseHTTPRequestHandler):
         if status == 303:
             self.send_header("Location", "/")
         if mime == "application/json":
-            self.send_header("Content-Disposition", 'attachment; filename="review.json"')
+            filename = "entry.json" if self.server.run.step == 3 else "review.json"
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(data)
 
@@ -112,18 +118,20 @@ class Handler(BaseHTTPRequestHandler):
             require(len(dict(pairs)) == len(pairs))
             data = self.server.run.post(dict(pairs))
         except REJECT:
+            hint = (b'For a custom episode, check each source file required so far. '
+                    if self.server.run.custom else b'')
             return self.send(b'<h1>Review paused</h1>Invalid entry or stale evidence. '
-                             b'Check the fields and use the current step. '
+                             b'Check the fields and use the current step. ' + hint +
                              b'<a href="/">Return to review</a>', 409)
         if data is not None:
             return self.send(data, mime="application/json")
         self.send(b"", 303)
 
 
-def serve():
+def serve(desk):
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
         server.authority = "127.0.0.1:" + str(server.server_port)
-        server.run = Run()
+        server.run = Run(desk)
         print("http://" + server.authority + "/", flush=True)
         try:
             server.serve_forever()
@@ -135,19 +143,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="start a one-person loopback session")
-    sub.add_parser("run", help="evaluate a completed request").add_argument("input", type=Path)
-    sub.add_parser("replay", help="verify a saved canonical review").add_argument("input", type=Path)
+    sub.add_parser("run", help="run a packaged request or advance one custom stage").add_argument("input", type=Path)
+    sub.add_parser("replay", help="verify a saved canonical stage").add_argument("input", type=Path)
+    draft = sub.add_parser("draft", help="create a linked synthetic input or editable request")
+    draft.add_argument("kind", choices=("context", "close", "request"))
+    for command in sub.choices.values():
+        command.add_argument("--source", type=Path, required=command is draft, metavar="DIR",
+                             help="use one local synthetic timeline instead of packaged cases")
     args = parser.parse_args()
     try:
+        desk = Timeline(args.source) if args.source is not None else Desk()
         if args.command == "serve":
-            serve()
+            serve(desk)
             return
-        desk = Desk()
-        raw = open_file(args.input)
-        if args.command == "run":
-            result = desk.reveal(desk.prepare(decode(raw)))
+        if args.command == "draft":
+            result = desk.draft(args.kind)
         else:
-            result = desk.replay(raw)
+            raw = open_file(args.input)
+            if args.command == "replay":
+                result = desk.replay(raw)
+            elif args.source is not None:
+                result = desk.advance(decode(raw))
+            else:
+                result = desk.reveal(desk.prepare(decode(raw)))
         sys.stdout.buffer.write(packed(result))
     except REJECT:
         parser.exit(1, "Refused. Check fields, stage order, source version and record integrity.\n")

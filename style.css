@@ -81,3 +81,7 @@ footer{text-align:center;margin:22px 0 30px;font-size:13px}
  .split label{font-size:13px}
  .cap strong{font-size:14px}
 }
+
+.save{margin-top:18px}
+.save button{width:100%;font-weight:600;color:var(--teal)}
+.tabs form,.tabs button{max-width:100%;overflow-wrap:anywhere}

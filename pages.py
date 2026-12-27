@@ -4,6 +4,7 @@ from html import escape as esc
 TITLES = ("Read the setup", "Make the decision", "Check entry risk", "Compare the outcome")
 TERM_LABELS = dict(units="Units", cap="Unit cap", risk="Risk / unit", fee="Fee / unit")
 ACTIONS = dict(act="Act", wait="Wait", **{"pass": "Pass"}, abstain="Abstain")
+READINGS = dict(candidate="Aligned", weak="Ambiguous", conflict="Conflict", insufficient="Insufficient")
 
 
 def hidden(name, value):
@@ -89,12 +90,11 @@ def choices(run):
                        'planned units. Any other choice opens no position.')
         risk = radios("risk_call", "Would the proposed size fit the budget?",
                       {"within": "Within budget", "over": "Over budget"})
-    readings = dict(candidate="Aligned", weak="Ambiguous", conflict="Conflict", insufficient="Insufficient")
     confidence = dict(low="Low", medium="Medium", high="High")
     citations = {r["id"]: f'{r["id"]} · {r["frame"]} · {r["value"]}' for r in run.view["observations"]}
     return f"""<section class="choices"><h2>{title}</h2><p>{description}</p>
     {radios("action", "Action", ACTIONS)}{risk}
-    <div class="two">{select("reading", "Your reading", readings)}
+    <div class="two">{select("reading", "Your reading", READINGS)}
     {select("confidence", "Confidence", confidence)}</div>
     {select("basis", "Cite one observation", citations)}
     <label>Reason <small>8–600 characters</small>
@@ -122,6 +122,12 @@ def assessment(run):
     breach = "CAP_BREACH" in entry["flags"]
     verdict = label(proc["size_review"]) if q else "No position"
     flags = " · ".join(label(s) for s in entry["flags"]) or "None"
+    reading = READINGS[second["answer"]["reading"]]
+    agreement = "agrees" if proc["reading_relation"] == "AGREES_WITH_GEOMETRY" else "differs"
+    conversion = ACTIONS[run.pending["intent"]["action"]] + " → " + ACTIONS[second["answer"]["action"]]
+    context = label(proc["action_review"])
+    if proc["action_review"] in ("UNSUPPORTED_ACTION", "CONSTRAINT_DEVIATION"):
+        context = f'<span class="warn">{context}</span>'
     if q:
         bill = (row(f"Used · {q} × {unit}¢", f"{used}¢") +
                 row("Over budget by", f"{entry['excess']}¢"))
@@ -132,7 +138,10 @@ def assessment(run):
     <p>{q} units taken · {plan['size_cap']} allowed. Your call on the proposal was “{call}”.</p>
     <dl>{row('Risk + fee', f"{plan['risk_cents']}¢ + {plan['fee_cents']}¢ = {unit}¢")}
     {row(f"Budget · {plan['size_cap']} × {unit}¢", f"{budget}¢")}{bill}
-    {row("Evidence", label(proc["eligibility"]))}{row("Action vs. context", label(proc["action_review"]))}
+    {row("Evidence", label(proc["eligibility"]))}
+    {row("Your reading", f"{reading} · {agreement}")}
+    {row("Intent → decision", conversion)}
+    {row("Action vs. context", context)}
     {row("Flags", flags)}</dl><p class="seal">Entry receipt · {pre['seal'][:16]}</p></section>"""
 
 
@@ -140,12 +149,13 @@ def outcome(run):
     second = run.locked["pre"]["report"]["second"]
     if run.step == 3:
         a = second["answer"]
+        save = form(run, "entry", '<button>Save entry before reveal</button>', "save") if run.custom else ""
         return f"""<section class="choices"><h2>Payoff still hidden</h2>
         <p>The decision and risk call are fixed. Neither the price path nor the closing receipt has been read.</p>
         <dl>{row("Intent", ACTIONS[run.pending["intent"]["action"]])}
         {row("Decision", ACTIONS[a["action"]])}{row("Evidence cited", esc(a["basis"][0]))}</dl>
         <blockquote>{esc(a["reason"])}</blockquote>
-        {form(run, "reveal", button("Reveal outcome"))}</section>"""
+        {save}{form(run, "reveal", button("Reveal outcome"))}</section>"""
     final = run.result["final"]
     report, result = final["report"], final["result"]
     sim, path = report["simulation"], report["known_path"]
@@ -164,6 +174,8 @@ def outcome(run):
             detail += "The loss leaves the entry within the declared rules."
         else:
             detail += "The closing fill determines the net after fees."
+    if report["late"]:
+        detail += f' C3 arrived at t13 ({report["late"][0]["value"]}). It did not inform the entry.'
     marks = " · ".join(str(r["value"]) for r in path)
     return f"""<section class="choices"><div class="cap"><h2>Simulated net</h2><em>t16</em></div>
     <h3>{headline}</h3><p>{detail}</p><dl>{row("Marks · t13–16", marks)}
@@ -180,6 +192,8 @@ def page(run):
                      f'class="{"current" if case == run.case else ""}">'
                      f'{"Restart " if case == run.case and run.step > 1 else ""}{esc(case)}</button>'
                      for case in run.cases)
+    hint = (f'Original plan · {run.plan["source"][:16]}' if run.custom
+            else "Choosing an episode starts a new run.")
     if run.step <= 2:
         body = form(run, "intent" if run.step == 1 else "decision",
                     evidence(run) + choices(run), "grid")
@@ -191,7 +205,7 @@ def page(run):
     <link rel="stylesheet" href="/style.css"></head><body>
     <header><div><b>PoC–5</b> Execution review<span>Offline · Synthetic</span></div></header>
     <main><div class="top"><h1>{TITLES[run.step-1]}</h1><ol>{nav}</ol></div>
-    <div class="tabs"><strong>Episode</strong>{form(run, "restart", switch)}
-    <small>Choosing an episode starts a new run.</small></div>
+    <div class="tabs"><strong>{"Your synthetic episode" if run.custom else "Episode"}</strong>{form(run, "restart", switch)}
+    <small>{hint}</small></div>
     {body}<footer>All amounts in synthetic cents. No real orders, advice or model calls.
     Use fictional reasons only. One tab per session.</footer></main></body></html>"""

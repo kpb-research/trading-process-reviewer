@@ -37,6 +37,10 @@ def same(left, right):
     require(canonical(left) == canonical(right), "STALE")
 
 
+def blank_answer():
+    return dict(reading="", action="", confidence="", reason="", basis=[])
+
+
 def decision(view, proposal, units, stage, source, first=None):
     """Bind the risk call in the t12 operation. Use logical stamps, never wall time."""
     fields(proposal, CHOICE if stage == 1 else (*CHOICE, "risk_call"))
@@ -62,8 +66,14 @@ class Desk:
         require(sha256(data).hexdigest() == self.pins[name], "INCOMPATIBLE_STAGE")
         return decode(data)
 
+    def plans(self):
+        return self.read("plan")
+
+    def source_id(self, base):
+        return digest(base)
+
     def opening(self, case):
-        rows = self.read("plan")
+        rows = self.plans()
         require(type(case) is str and case in rows, "CASE")
         base = rows[case]
         fields(base, manual.OPEN | {"revision", "units"})
@@ -74,14 +84,13 @@ class Desk:
 
     def template(self, case):
         base = self.opening(case)
-        blank = dict(reading="", action="", confidence="", reason="", basis=[])
-        return dict(case=case, source=digest(base), terms={k: base[k] for k in TERMS},
-                    intent=blank, decision=dict(blank, risk_call=""))
+        return dict(case=case, source=self.source_id(base), terms={k: base[k] for k in TERMS},
+                    intent=blank_answer(), decision=dict(blank_answer(), risk_call=""))
 
     def plan(self, request):
         fields(request, ("case", "source", "terms"))
         base = self.opening(request["case"])
-        require(request["source"] == digest(base), "STALE_PLAN")
+        require(request["source"] == self.source_id(base), "STALE_PLAN")
         terms = request["terms"]
         fields(terms, TERMS)
         manual.bounded(terms["units"], 1, 12)
@@ -91,7 +100,7 @@ class Desk:
     def evidence(self, name, request, keys):
         case = request["case"]
         base = self.opening(case)
-        require(request["source"] == digest(base), "STALE_PLAN")
+        require(request["source"] == self.source_id(base), "STALE_PLAN")
         rows = self.read(name)
         require(case in rows, "MISSING_STAGE")
         row = rows[case]
@@ -100,18 +109,23 @@ class Desk:
              [case, base["revision"], base["p11"]])
         return row
 
-    def intent(self, request, choice):
+    def context(self, request):
+        c = self.evidence("context", request, ("event", "known", "c3"))
+        same([c["event"], c["known"]], [11, 12])
+        return c["c3"]
+
+    def intent(self, request, choice, *, prior=None):
         view = self.plan(request)
         first = decision(view, choice, request["terms"]["units"], 1, request["source"])
         initial = pair.report(None, first, None, 11)
-        # Do not open context until the original first decision exists.
-        c = self.evidence("context", request, ("event", "known", "c3"))
-        same([c["event"], c["known"]], [11, 12])
-        src = manual.source({"c3": c["c3"]}, first)
+        if prior is not None:
+            same(initial, prior["initial"])
+        # Do not open context until the original first decision is valid.
+        src = manual.source({"c3": self.context(request)}, first)
         return dict(plan=request, intent=choice, initial=initial, view=pair.project(src, first))
 
     def lock(self, pending, choice):
-        bound = self.intent(pending["plan"], pending["intent"])
+        bound = self.intent(pending["plan"], pending["intent"], prior=pending)
         same(bound, pending)
         first = bound["initial"]["first"]
         units = bound["plan"]["terms"]["units"]
@@ -122,17 +136,13 @@ class Desk:
         request = dict(bound["plan"], intent=bound["intent"], decision=choice)
         return dict(schema="review/1", request=request, initial=bound["initial"], pre=pre)
 
-    def prepare(self, request):
+    def prepare(self, request, *, prior=None):
         fields(request, ("case", "source", "terms", "intent", "decision"))
         plan = {k: request[k] for k in ("case", "source", "terms")}
-        return self.lock(self.intent(plan, request["intent"]), request["decision"])
+        return self.lock(self.intent(plan, request["intent"], prior=prior), request["decision"])
 
-    def reveal(self, locked):
-        fresh = self.prepare(locked["request"])
-        same(fresh, locked)
-        pre = fresh["pre"]
-        first, second = pre["report"]["first"], pre["report"]["second"]
-        data = self.evidence("close", fresh["request"], ("marks", "receipt"))
+    def closing(self, locked):
+        data = self.evidence("close", locked["request"], ("marks", "receipt"))
         marks = data["marks"]
         require(type(marks) is list and len(marks) == 4, "CHRONOLOGY")
         for tick, row in enumerate(marks, 13):
@@ -143,14 +153,22 @@ class Desk:
         if receipt is not None:
             require(type(receipt) is list and len(receipt) == 3, "RECEIPT")
             same(receipt[:2], [16, 16])
-            value = manual.bounded(receipt[2])
-            if second["answer"]["action"] == "act":
-                fill = value
-        ending = manual.ending(dict(late=None, marks=[row[2] for row in marks], fill=fill), second)
+            fill = manual.bounded(receipt[2])
+        return dict(late=None, marks=[row[2] for row in marks], fill=fill), {}
+
+    def reveal(self, locked):
+        fresh = self.prepare(locked["request"], prior=locked)
+        same(fresh, locked)
+        pre = fresh["pre"]
+        first, second = pre["report"]["first"], pre["report"]["second"]
+        ending, provenance = self.closing(fresh)
+        if second["answer"]["action"] != "act":
+            ending["fill"] = None
+        ending = manual.ending(ending, second)
         final = quality.brief(pair.report(None, first, second, 16, ending))
         same(final["entry"], pre["entry"])
         same(first, fresh["initial"]["first"])
-        return dict(fresh, final=final)
+        return dict(fresh, final=final, **provenance)
 
     def replay(self, raw):
         record = decode(raw)
