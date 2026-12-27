@@ -2,9 +2,21 @@
 
 A profitable trade can exceed its risk limit. A loss can follow every declared entry rule. In this offline exercise, you judge the proposed trade while its closing price is still withheld. Then you compare the frozen entry assessment with the simulated payoff.
 
-The three episodes use fictional prices and synthetic cents. This edition reuses the PoC-5 manual evaluator. The English interface, risk question, evidence files and replay wrapper are new. No account, package installation, external service or model is needed.
+Use the three packaged episodes or [bring your own synthetic timeline](TIMELINE.md). Both paths use the PoC-5 manual evaluator and fictional prices in synthetic cents. No account, package installation, external service or model is needed.
 
-## Run the exercise
+## Review your own prices and context
+
+Try a different trajectory in the supplied example folder.
+
+```sh
+python3 -I -B review.py serve --source example
+```
+
+The fast price series turns, the slower series rises and the last context point arrives after your intent. Can you read the evidence correctly and still choose an unsupported action? Check the reading, action and size separately. Save the t12 entry before revealing the outcome.
+
+[Create your own episode](TIMELINE.md) by editing six opening points and supplying the later context and close separately. The opening works with the plan alone. You can assess and replay the entry without a closing file.
+
+## Run the packaged exercise
 
 Extract the entire archive. In a terminal inside the extracted folder, use Python 3.12.
 
@@ -19,7 +31,7 @@ Open the loopback address printed by the command in one browser tab on that comp
 3. **Read the entry assessment first.** Compare the permitted size with the size taken, the arithmetic and the evidence flags. Keep the entry receipt in view. No closing evidence has been read yet.
 4. **Reveal the outcome at t16.** Compare the last mark with the closing fill. Save the replay file. Repeat with Slate and Cinder. Selecting any episode starts a fresh review and invalidates the prior form.
 
-The three series must each rise at both intervals for an aligned long. The two price series share a price scale. Context is an independent index. Each sparkline has its own vertical range. The context point C3 occurs at t11 and becomes known at t12. Earlier decisions cannot cite it.
+The three series must each rise at both intervals for an aligned long. The two price series share a price scale. Context is an independent index. Each sparkline has its own vertical range. In the packaged episodes, the context point C3 occurs at t11 and becomes known at t12. Earlier decisions cannot cite it.
 
 ## Try the distinguishing edit
 
@@ -52,7 +64,7 @@ Rill uses 7 × (43 + 2) cents of risk. The 5-unit budget covers only 225. Its ga
 
 </details>
 
-## Replay and test
+## Replay a packaged review and test both paths
 
 Keep the saved JSON intact. From the extracted directory, point the first command at your downloaded file. Use a different output filename.
 
@@ -60,15 +72,18 @@ Keep the saved JSON intact. From the extracted directory, point the first comman
 python3 -I -B review.py replay review.json > checked.json
 cmp review.json checked.json
 python3 -I -B test_review.py
+python3 -I -B test_timeline.py
 ```
 
 Replay rebuilds both decisions, the entry assessment and the final report from the saved request and the packaged evidence. It requires byte equality, including the final newline. A wrong episode, stale source, altered report or reformatted file is refused. Successful output is the same canonical UTF-8 JSON. The CLI returns a nonzero exit status on refusal. The tests use temporary files and fresh Python processes.
 
-For a new scripted run, copy just the top-level `request` object from a saved JSON record to `input.json`. Edit its `terms`, intent or decision. Keep the source reference and case together. This creates a new counterfactual and requires completed judgments. It cannot attest to what someone knew beforehand.
+For a new scripted run of a packaged episode, copy just the top-level `request` object from a saved JSON record to `input.json`. Edit its `terms`, intent or decision. Keep the source reference and case together. This creates a new counterfactual and requires completed judgments. It cannot attest to what someone knew beforehand.
 
 ```sh
 python3 -I -B review.py run input.json > new-review.json
 ```
+
+For a custom source, include the same `--source DIR` on replay. The [staged CLI](TIMELINE.md#review-in-a-terminal) advances one decision at a time.
 
 ## What this establishes
 
